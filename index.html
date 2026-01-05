@@ -1,0 +1,535 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Rutina diaria IA</title>
+<style>
+  body{font-family:Inter,Arial,Helvetica,sans-serif;background:#f3f4f6;margin:0}
+  .container{max-width:1000px;margin:24px auto;background:#fff;padding:20px;border-radius:10px;box-shadow:0 6px 18px rgba(15,23,42,0.06)}
+  h1,h2,h3{margin:0 0 12px 0}
+  .small{font-size:14px;color:#374151}
+  input[type="text"], input[type="number"], select, textarea{width:100%;padding:8px;border:1px solid #e5e7eb;border-radius:6px;margin-top:6px}
+  button{background:#2563eb;color:#fff;padding:10px 12px;border:0;border-radius:8px;cursor:pointer}
+  button.ghost{background:transparent;color:#2563eb;border:1px solid #c7d2fe}
+  .grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px}
+  .card{background:#eef2ff;padding:14px;border-radius:8px;min-height:120px}
+  .tasks{margin-top:16px}
+  .task{display:flex;align-items:center;justify-content:space-between;padding:8px 6px;border-bottom:1px solid #f1f5f9}
+  .task .left{display:flex;align-items:center;gap:10px}
+  .task .title{cursor:pointer;color:#064e3b;text-decoration:underline}
+  .detailsPanel{background:#eef2ff;padding:10px;border-radius:8px;margin-top:8px;display:none}
+  .row{display:flex;gap:8px}
+  label{font-weight:600}
+  .muted{color:#6b7280;font-size:13px}
+</style>
+</head>
+<body>
+
+<div class="container" id="app">
+
+  <div id="welcome" class="hidden">
+    <h1>Bienvenido, <span id="userNameShow"></span></h1>
+    <p class="small">Tu progreso se guarda localmente en este navegador.</p>
+    <button onclick="goToQuestions()">Editar cuestionario / Rehacer</button>
+  </div>
+
+  <div id="login" class="container">
+    <h2>Crear cuenta</h2>
+    <p class="small">Esta cuenta es local (se guarda en tu navegador). No necesitas volver a escribir tu nombre.</p>
+    <input id="userInput" type="text" placeholder="Tu nombre">
+    <div style="height:8px"></div>
+    <button onclick="doLogin()">Entrar / Crear</button>
+  </div>
+
+  <!-- Preguntas iniciales (15) -->
+  <div id="qInitial" class="container hidden">
+    <h2>Cuestionario (parte 1 de 2)</h2>
+    <p class="muted">15 preguntas: responde Sí / No y opcionalmente añade un comentario.</p>
+    <div id="qInitialBox"></div>
+    <div style="height:8px"></div>
+    <button onclick="goToTimeQuestions()">Siguiente: tiempo actual</button>
+  </div>
+
+  <!-- Preguntas de tiempo actual + número de objetivos -->
+  <div id="qTime" class="container hidden">
+    <h2>Cuestionario (parte 2 de 2)</h2>
+    <p class="muted">Indica cuánto tiempo dedicas actualmente (minutos diarios). Esto ajusta el plan inicial.</p>
+    <div class="row" style="margin-bottom:8px">
+      <div style="flex:1">
+        <label>Ejercicio (min/día)</label>
+        <input id="cur_exercise" type="number" min="0" placeholder="ej: 15">
+      </div>
+      <div style="flex:1">
+        <label>Lectura / Estudio (min/día)</label>
+        <input id="cur_study" type="number" min="0" placeholder="ej: 20">
+      </div>
+      <div style="flex:1">
+        <label>Social (min/día)</label>
+        <input id="cur_social" type="number" min="0" placeholder="ej: 10">
+      </div>
+    </div>
+    <div style="margin-bottom:10px">
+      <label>Reflexión / Salud mental (min/día)</label>
+      <input id="cur_mental" type="number" min="0" placeholder="ej: 5">
+    </div>
+
+    <div style="margin-top:6px">
+      <label>¿Cuántos objetivos diarios quieres? (1–10)</label>
+      <input id="num_goals" type="number" min="1" max="10" placeholder="ej: 4">
+      <div class="muted" style="font-size:13px">El sistema generará exactamente esta cantidad de objetivos diarios.</div>
+    </div>
+
+    <div style="height:12px"></div>
+    <button onclick="generateFullPlan()">Generar plan y ver dashboard</button>
+  </div>
+
+  <!-- Dashboard -->
+  <div id="dashboard" class="container hidden">
+    <div class="grid3">
+      <div class="card">
+        <h3>Meta final</h3>
+        <p id="goalText" class="small"></p>
+        <p id="deadlineText" class="muted" style="margin-top:8px"></p>
+      </div>
+
+      <div class="card">
+        <h3>Plan diario (resumen)</h3>
+        <p id="planText" class="small"></p>
+        <div id="planDetails" class="detailsPanel"></div>
+      </div>
+
+      <div class="card">
+        <button class="ghost" onclick="goToQuestions()">Redefinir objetivos</button>
+        <p style="margin-top:10px"><strong id="levelText">Nivel: 1</strong></p>
+        <p><strong id="streakText">Racha: 0 días</strong></p>
+        <p class="muted" id="lastCompleteText"></p>
+      </div>
+    </div>
+
+    <h3 style="margin-top:18px">Objetivos diarios</h3>
+    <div class="muted">Pulsa el título para ver sugerencias. Marca la casilla cuando completes.</div>
+    <div id="tasksBox" class="tasks"></div>
+
+    <div id="detailArea" class="detailsPanel"></div>
+  </div>
+
+</div>
+
+<script>
+/* ---------- Utilities ---------- */
+function save(key, value){ localStorage.setItem(key, JSON.stringify(value)); }
+function load(key, fallback=null){ const v=localStorage.getItem(key); return v? JSON.parse(v): fallback; }
+function todayStr(){ return new Date().toDateString(); }
+function daysBetween(dateStr){ return Math.floor((new Date() - new Date(dateStr)) / (1000*60*60*24)); }
+
+/* ---------- Data: 15 preguntas ---------- */
+const initialQuestions = [
+  "¿Haces ejercicio con regularidad?",
+  "¿Estás satisfecho con tu condición física?",
+  "¿Sientes estrés con frecuencia?",
+  "¿Duermes al menos 7 horas por noche?",
+  "¿Te cuesta iniciar conversaciones?",
+  "¿Tienes amigos cercanos en quienes confiar?",
+  "¿Deseas mejorar tu vida sentimental?",
+  "¿Sueles posponer tareas importantes?",
+  "¿Tienes una rutina de estudio o aprendizaje?",
+  "¿Te resulta fácil concentrarte cuando estudias?",
+  "¿Lees o consumes contenido educativo regularmente?",
+  "¿Te comparas con los demás con frecuencia?",
+  "¿Sientes que tu motivación es baja?",
+  "¿Tienes dificultades para organizar tu día?",
+  "¿Estás listo para comprometerte a mejorar?"
+];
+
+/* ---------- Auto-login si existe usuario ---------- */
+window.addEventListener('DOMContentLoaded', () => {
+  const user = load('habit_user');
+  if(user){
+    showWelcome(user);
+    // if plan exists, show dashboard
+    if(load('habit_plan')) showDashboard();
+  } else {
+    document.getElementById('login').classList.remove('hidden');
+  }
+});
+
+/* ---------- Login & navigation ---------- */
+function doLogin(){
+  const v = document.getElementById('userInput').value.trim();
+  if(!v) return alert('Ingresa tu nombre');
+  save('habit_user', v);
+  showWelcome(v);
+  goToQuestions();
+}
+
+function showWelcome(user){
+  document.getElementById('userNameShow').innerText = user;
+  document.getElementById('welcome').classList.remove('hidden');
+  document.getElementById('login').classList.add('hidden');
+}
+
+/* ---------- Questions part 1 (15) ---------- */
+function goToQuestions(){
+  // show initial questions, prefill if exist
+  document.getElementById('welcome').classList.add('hidden');
+  document.getElementById('login').classList.add('hidden');
+  document.getElementById('dashboard').classList.add('hidden');
+
+  document.getElementById('qInitial').classList.remove('hidden');
+  document.getElementById('qTime').classList.add('hidden');
+
+  const box = document.getElementById('qInitialBox');
+  box.innerHTML = '';
+  const savedAnswers = load('habit_q1') || {};
+  initialQuestions.forEach((q, i) => {
+    const saved = savedAnswers['q'+i] || {};
+    box.insertAdjacentHTML('beforeend', `
+      <div style="margin-bottom:10px">
+        <label>${i+1}. ${q}</label>
+        <select id="qsel${i}">
+          <option ${saved.answer==='Si'?'selected':''}>Si</option>
+          <option ${saved.answer==='No'?'selected':''}>No</option>
+        </select>
+        <input id="qtxt${i}" type="text" placeholder="Comentario opcional" value="${saved.comment||''}">
+      </div>
+    `);
+  });
+}
+
+/* ---------- go to time questions ---------- */
+function goToTimeQuestions(){
+  // Save q1 answers
+  const answers = {};
+  initialQuestions.forEach((_,i) => {
+    answers['q'+i] = { answer: document.getElementById('qsel'+i).value, comment: document.getElementById('qtxt'+i).value.trim() };
+  });
+  save('habit_q1', answers);
+
+  // show time questions
+  document.getElementById('qInitial').classList.add('hidden');
+  document.getElementById('qTime').classList.remove('hidden');
+
+  // prefill if exists
+  const t = load('habit_times') || {};
+  document.getElementById('cur_exercise').value = t.exercise || '';
+  document.getElementById('cur_study').value = t.study || '';
+  document.getElementById('cur_social').value = t.social || '';
+  document.getElementById('cur_mental').value = t.mental || '';
+  const n = load('habit_numGoals');
+  document.getElementById('num_goals').value = n || '';
+}
+
+/* ---------- Generate plan ---------- */
+function generateFullPlan(){
+  // read times and num goals
+  const exercise = Math.max(0, parseInt(document.getElementById('cur_exercise').value) || 0);
+  const study = Math.max(0, parseInt(document.getElementById('cur_study').value) || 0);
+  const social = Math.max(0, parseInt(document.getElementById('cur_social').value) || 0);
+  const mental = Math.max(0, parseInt(document.getElementById('cur_mental').value) || 0);
+  let numGoals = parseInt(document.getElementById('num_goals').value);
+  if(isNaN(numGoals) || numGoals < 1) return alert('Indica cuántos objetivos diarios (1–10)');
+  if(numGoals > 10) numGoals = 10;
+
+  const times = { exercise, study, social, mental };
+  save('habit_times', times);
+  save('habit_numGoals', numGoals);
+
+  // set start date if not exists
+  if(!load('habit_startDate')) save('habit_startDate', new Date().toISOString());
+
+  // create goal based on q1 profile (simple heuristic)
+  const q1 = load('habit_q1') || {};
+  const score = { fisico:0, mental:0, social:0, productividad:0, aprendizaje:0 };
+  initialQuestions.forEach((_,i) => {
+    const a = q1['q'+i] ? q1['q'+i].answer : 'Si';
+    // heuristic mapping
+    if([0,1].includes(i) && a==='No') score.fisico++;
+    if([2,3,13].includes(i) && a==='No') score.mental++;
+    if([4,5,6].includes(i) && a==='No') score.social++;
+    if([7,8,11].includes(i) && a==='No') score.productividad++;
+    if([9,10,12].includes(i) && a==='No') score.aprendizaje++;
+  });
+  // pick main area
+  const mainArea = Object.keys(score).reduce((a,b)=>score[a]>=score[b]?a:b);
+  const goalMap = {
+    fisico: "Reducir grasa y mejorar condición física (ej: marcar abdomen)",
+    mental: "Mejorar estabilidad emocional y reducción de estrés",
+    social: "Ampliar círculo social y mejorar habilidades para conectar",
+    productividad: "Aumentar constancia y reducir procrastinación",
+    aprendizaje: "Ser constante en el aprendizaje diario"
+  };
+  const mainGoal = goalMap[mainArea] || "Mejorar hábitos diarios";
+
+  // deadline heuristic: 4 semanas por defecto, 8 si objetivo físico
+  const deadlineWeeks = (mainArea==='fisico')?8:4;
+  save('habit_goal', mainGoal);
+  save('habit_deadline', `Plazo: ${deadlineWeeks} semanas`);
+
+  // create tasks array with exact number requested
+  // pool of candidate tasks prioritized by main area and times provided
+  const pool = [];
+  // push exercise/study/social/mental tasks with times from 'times'
+  pool.push({type:'exercise', title:`Ejercicio ${times.exercise || 15} min`});
+  pool.push({type:'study', title:`Lectura/Estudio ${times.study || 20} min`});
+  pool.push({type:'social', title:`Acción social (mensaje/charla) ${times.social || 10} min`});
+  pool.push({type:'mental', title:`Reflexión / meditación ${times.mental || 5} min`});
+  // add more granular suggestions so we can fill up to 10
+  pool.push({type:'exercise', title:`Caminar 20 min`});
+  pool.push({type:'study', title:`Practicar 1 concepto nuevo 15 min`});
+  pool.push({type:'social', title:`Iniciar conversación breve`});
+  pool.push({type:'mental', title:`Escribir 3 cosas por las que estás agradecido`});
+  pool.push({type:'habit','title':`Organizar 5 min tu día`});
+  pool.push({type:'habit','title':`Planificar mañana 5 min`});
+
+  // choose tasks: prefer those matching mainArea first
+  const orderPref = {'fisico':'exercise','aprendizaje':'study','social':'social','mental':'mental','productividad':'habit'}; // mapping
+  const preferredType = orderPref[mainArea] || 'habit';
+  const chosen = [];
+  // take preferred ones first
+  for(const p of pool){
+    if(chosen.length>=numGoals) break;
+    if(p.type===preferredType) chosen.push(p);
+  }
+  // then fill with other types
+  for(const p of pool){
+    if(chosen.length>=numGoals) break;
+    if(!chosen.includes(p)) chosen.push(p);
+  }
+  // ensure length numGoals
+  const tasks = chosen.slice(0, numGoals).map((t, i) => ({
+    id: 't'+i,
+    title: t.title,
+    type: t.type,
+    checked: false
+  }));
+
+  // save tasks & checks & metadata
+  save('habit_tasks', tasks);
+  save('habit_checks', tasks.reduce((a,t)=>{a[t.id]=false;return a;}, {}));
+  save('habit_level', load('habit_level') || 1);
+  save('habit_streak', load('habit_streak') || 0);
+  save('habit_lastComplete', load('habit_lastComplete') || null);
+  save('habit_plan', 'Plan inicial generado según tu perfil y tiempos actuales');
+  // finalize
+  showDashboard();
+}
+
+/* ---------- Show dashboard ---------- */
+function showDashboard(){
+  // hide forms
+  document.getElementById('qInitial').classList.add('hidden');
+  document.getElementById('qTime').classList.add('hidden');
+  document.getElementById('dashboard').classList.remove('hidden');
+
+  // populate fields
+  document.getElementById('goalText').innerText = load('habit_goal') || '';
+  document.getElementById('deadlineText').innerText = load('habit_deadline') || '';
+  document.getElementById('planText').innerText = load('habit_plan') || '';
+  document.getElementById('levelText').innerText = 'Nivel: ' + (load('habit_level') || 1);
+  document.getElementById('streakText').innerText = 'Racha: ' + (load('habit_streak') || 0) + ' días';
+  const lastC = load('habit_lastComplete');
+  document.getElementById('lastCompleteText').innerText = lastC ? `Última finalización: ${lastC}` : '';
+
+  // show tasks
+  renderTasks();
+  // ensure daily rollover: if it's a new day, reset checks but keep streak
+  handleDailyRollover();
+}
+
+/* ---------- Render tasks list ---------- */
+function renderTasks(){
+  const box = document.getElementById('tasksBox');
+  box.innerHTML = '';
+  const tasks = load('habit_tasks') || [];
+  const checks = load('habit_checks') || {};
+  tasks.forEach((t, i) => {
+    const isChecked = !!checks[t.id];
+    box.insertAdjacentHTML('beforeend', `
+      <div class="task" id="task_${t.id}">
+        <div class="left">
+          <input type="checkbox" id="chk_${t.id}" ${isChecked?'checked':''} onchange="toggleCheck('${t.id}')">
+          <div>
+            <div style="font-weight:600"><span class="title" onclick="showSuggestions('${t.type}','${t.title.replace(/'/g,"\\'")}')">${t.title}</span></div>
+            <div class="muted" style="font-size:13px">Tipo: ${t.type}</div>
+          </div>
+        </div>
+        <div><button class="ghost" onclick="showSuggestions('${t.type}','${t.title.replace(/'/g,"\\'")}')">Sugerencias</button></div>
+      </div>
+    `);
+  });
+}
+
+/* ---------- Suggestions panel (no alerts) ---------- */
+function showSuggestions(type, title){
+  const area = document.getElementById('detailArea');
+  const suggestions = {
+    exercise: [
+      'Flexiones: 3 series de 8–15',
+      'Sentadillas: 3 series de 10–15',
+      'Planchas: 3 x 30s',
+      'Caminata rápida si no puedes entrenar intenso'
+    ],
+    study: [
+      'Lee 1 capítulo corto o 15 páginas',
+      'Técnica Pomodoro: 25/5',
+      'Practica un problema durante 15 min',
+      'Resume en 5 líneas lo aprendido'
+    ],
+    social: [
+      'Envia un mensaje a un conocido preguntando por su día',
+      'Llama a un familiar 5–10 min',
+      'Propón un plan sencillo (café, paseo)',
+      'Únete a un grupo online de interés'
+    ],
+    mental: [
+      'Respiración 4-4-4 por 3 minutos',
+      'Escribe 3 cosas buenas del día',
+      'Técnica de grounding: 5 sentidos',
+      'Meditación guiada 5–10 min'
+    ],
+    habit: [
+      'Organiza 5 minutos tu agenda',
+      'Revisa tu lista de prioridades',
+      'Reduce una distracción durante 15 min'
+    ]
+  };
+  const list = suggestions[type] || suggestions.habit;
+  area.style.display = 'block';
+  area.innerHTML = `<strong>${title}</strong><div style="height:8px"></div>` +
+                   list.map(s => `<div style="margin:6px 0">• ${s}</div>`).join('') +
+                   `<div style="height:10px"></div><button onclick="closeDetails()">Cerrar</button>`;
+  // scroll into view
+  area.scrollIntoView({behavior:'smooth', block:'center'});
+}
+function closeDetails(){ document.getElementById('detailArea').style.display='none'; }
+
+/* ---------- Toggle check + persistence + complete logic ---------- */
+function toggleCheck(taskId){
+  const checks = load('habit_checks') || {};
+  checks[taskId] = !checks[taskId];
+  save('habit_checks', checks);
+  // update UI quickly
+  const all = Object.values(checks);
+  const tasks = load('habit_tasks') || [];
+  const totalTasks = tasks.length;
+  const completedCount = all.filter(Boolean).length;
+
+  // if all tasks completed AND not already completed today -> increment streak & maybe level
+  if(completedCount === totalTasks){
+    const lastComplete = load('habit_lastComplete'); // date string
+    const today = todayStr();
+    if(lastComplete !== today){
+      // increment streak
+      let streak = load('habit_streak') || 0;
+      streak += 1;
+      save('habit_streak', streak);
+      save('habit_lastComplete', today);
+      // level up every 3 streaks
+      if(streak % 3 === 0){
+        let lvl = load('habit_level') || 1;
+        lvl += 1;
+        save('habit_level', lvl);
+      }
+      // prepare next day: we keep tasks but will reset checks on next day (handled by rollover)
+      // Update UI
+      document.getElementById('streakText').innerText = 'Racha: ' + streak + ' días';
+      document.getElementById('levelText').innerText = 'Nivel: ' + (load('habit_level') || 1);
+      document.getElementById('lastCompleteText').innerText = 'Última finalización: ' + today;
+      // Also increase times gradually if needed (weekly handled separately)
+      // Show small confirmation
+      alert('¡Felicidades! Completaste todos los objetivos del día. Racha actual: ' + streak + ' días.');
+    }
+  }
+}
+
+/* ---------- Daily rollover & weekly increment logic ---------- */
+function handleDailyRollover(){
+  const lastDay = load('habit_lastRollover') || null;
+  const today = todayStr();
+  if(lastDay !== today){
+    // reset checks for the new day (but keep streak & lastComplete)
+    const tasks = load('habit_tasks') || [];
+    const checks = {};
+    tasks.forEach(t => checks[t.id] = false);
+    save('habit_checks', checks);
+    save('habit_lastRollover', today);
+    // weekly increment: if 7+ days passed since start, increase times slightly
+    const startISO = load('habit_startDate');
+    if(startISO){
+      const weeksPassed = Math.floor(daysBetween(startISO) / 7);
+      const lastWeekApplied = load('habit_weekApplied') || 0;
+      if(weeksPassed > lastWeekApplied){
+        // increase minutes: +5 min per area per week (can be adjusted)
+        const times = load('habit_times') || {exercise:15,study:15,social:10,mental:5};
+        times.exercise = (times.exercise || 15) + 5 * (weeksPassed - lastWeekApplied);
+        times.study = (times.study || 15) + 5 * (weeksPassed - lastWeekApplied);
+        times.social = (times.social || 10) + 3 * (weeksPassed - lastWeekApplied);
+        times.mental = (times.mental || 5) + 2 * (weeksPassed - lastWeekApplied);
+        save('habit_times', times);
+        save('habit_weekApplied', weeksPassed);
+        // regenerate tasks minutes based on new times while preserving task count
+        regenTasksFromTimes();
+      }
+    }
+  }
+}
+
+/* ---------- Regenerate tasks when times change but keep same count ---------- */
+function regenTasksFromTimes(){
+  const times = load('habit_times') || {};
+  const num = load('habit_numGoals') || 4;
+  const pool = [
+    {type:'exercise', title:`Ejercicio ${times.exercise || 15} min`},
+    {type:'study', title:`Lectura/Estudio ${times.study || 20} min`},
+    {type:'social', title:`Acción social ${times.social || 10} min`},
+    {type:'mental', title:`Reflexión ${times.mental || 5} min`},
+    {type:'exercise', title:`Caminata 20 min`},
+    {type:'study', title:`Practicar 1 concepto 15 min`},
+    {type:'social', title:`Enviar mensaje a alguien`},
+    {type:'mental', title:`Meditación breve 5–10 min`},
+    {type:'habit', title:`Organiza 5 min tu día`},
+    {type:'habit', title:`Revisa prioridades 5 min`}
+  ];
+  const newTasks = pool.slice(0, num).map((p,i) => ({ id:'t'+i, title:p.title, type:p.type }));
+  save('habit_tasks', newTasks);
+  // reset checks for new tasks
+  const cks = {}; newTasks.forEach(t => cks[t.id]=false);
+  save('habit_checks', cks);
+  renderTasks();
+}
+
+/* ---------- On load: if plan exists, show dashboard and handle rollover ---------- */
+window.addEventListener('load', () => {
+  const user = load('habit_user');
+  if(user){
+    document.getElementById('login').classList.add('hidden');
+    document.getElementById('welcome').classList.remove('hidden');
+    document.getElementById('userNameShow').innerText = user;
+  }
+  if(load('habit_plan')){
+    // ensure daily rollover executed and show dashboard
+    handleDailyRollover();
+    showDashboard();
+  }
+});
+
+/* ---------- Reset (clear local storage) ---------- */
+function resetAll(){
+  if(!confirm('Esto borrará todo el progreso local. ¿Continuar?')) return;
+  localStorage.clear();
+  location.reload();
+}
+/* bind reset on Redefinir button to clear and go to questions */
+window.reset = function(){
+  if(!confirm('¿Seguro que quieres redefinir y empezar de nuevo? Se borrará el plan actual.')) return;
+  // remove plan-related keys but keep user
+  const user = load('habit_user');
+  localStorage.clear();
+  if(user) save('habit_user', user);
+  location.reload();
+}
+</script>
+
+</body>
+</html>
